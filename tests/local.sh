@@ -10,7 +10,7 @@
 set -euo pipefail
 
 BIN="${1:?usage: local.sh <pheobe-binary> [version]}"
-VERSION="${2:-1.2.2}"
+VERSION="${2:-1.3.0}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 TARGET="x86_64-unknown-linux-gnu"

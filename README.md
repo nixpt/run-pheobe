@@ -9,7 +9,7 @@ checkout it starts from is never edited in place.
 ```yaml
 - uses: nixpt/run-pheobe@v1
   with:
-    version: "1.2.2"
+    version: "1.3.0"
     task: "Add a --json flag to `foo report` and cover it with a test"
     done-when: "cargo test -p foo report"
     base-url: https://api.example.com/v1
@@ -48,7 +48,7 @@ jobs:
       - id: pheobe
         uses: nixpt/run-pheobe@v1
         with:
-          version: "1.2.2"
+          version: "1.3.0"
           task: |
             ${{ github.event.issue.title }}
 
@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: nixpt/run-pheobe@v1
         with:
-          version: "1.2.2"
+          version: "1.3.0"
           task: ${{ github.event.comment.body }}
           done-when: "make test"
           base-url: ${{ vars.MODEL_BASE_URL }}
@@ -108,7 +108,7 @@ of `task` and `task-file`.
 ```yaml
 - uses: nixpt/run-pheobe@v1
   with:
-    version: "1.2.2"
+    version: "1.3.0"
     task-file: .github/pheobe/refactor.json
     branch: pheobe/refactor
     base-url: ${{ vars.MODEL_BASE_URL }}
@@ -133,7 +133,7 @@ on opinion. See the pheobe README for the whole task schema.
 
 | input | required | default | meaning |
 |---|---|---|---|
-| `version` | yes | | pheobe release to install, e.g. `1.2.2`. Pin it. |
+| `version` | yes | | pheobe release to install, e.g. `1.3.0`. Pin it. |
 | `sha256` | no | | SHA-256 of the release tarball; the download must match it as well as `SHA256SUMS`. |
 | `task` | one of | | The task in plain words. Needs `done-when`. |
 | `done-when` | with `task` | | Shell command that must exit 0 (becomes `done_when`). |

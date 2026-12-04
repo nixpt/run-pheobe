@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  PHEOBE_VERSION: "1.2.2"
+  PHEOBE_VERSION: "1.3.0"
   STUB_KEY: "sk-test-0123456789abcdef"
 
 jobs:

@@ -7,7 +7,7 @@ branding:
 
 inputs:
   version:
-    description: "pheobe release to install, e.g. 1.2.2 (no default: pin it)."
+    description: "pheobe release to install, e.g. 1.3.0 (no default: pin it)."
     required: true
   sha256:
     description: "Optional SHA-256 of the release tarball. When set, the download must match it as well as the release's SHA256SUMS."
