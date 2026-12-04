@@ -1,0 +1,249 @@
+name: test
+
+# Self-test. No real model is involved: runs talk to tests/stub_server.py, a
+# canned OpenAI-shaped endpoint. The install jobs download the real pinned
+# release, so they go green once the pheobe release carries
+# pheobe-<version>-x86_64-unknown-linux-gnu.tar.gz and SHA256SUMS.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PHEOBE_VERSION: "1.2.2"
+  STUB_KEY: "sk-test-0123456789abcdef"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stub endpoint and a fixture repo
+        id: stub
+        env:
+          STUB_API_KEY: ${{ env.STUB_KEY }}
+        run: |
+          echo "url=$(tests/start-stub.sh "$RUNNER_TEMP/stub")" >> "$GITHUB_OUTPUT"
+          tests/make-fixture.sh "$RUNNER_TEMP/fixture"
+      - id: pheobe
+        uses: ./
+        with:
+          version: ${{ env.PHEOBE_VERSION }}
+          task: "Create hello.txt"
+          done-when: "test -f hello.txt"
+          paths-allow: "hello.txt"
+          max-iterations: "5"
+          sandbox: free
+          base-url: ${{ steps.stub.outputs.url }}
+          model: stub-model
+          api-key: ${{ env.STUB_KEY }}
+          working-directory: ${{ runner.temp }}/fixture
+          upload-report: "true"
+      - name: Outputs, report, branch, worktree
+        env:
+          REPORT: ${{ steps.pheobe.outputs.report }}
+          OK: ${{ steps.pheobe.outputs.ok }}
+          STATUS: ${{ steps.pheobe.outputs.status }}
+          BRANCH: ${{ steps.pheobe.outputs.branch }}
+          WORKTREE: ${{ steps.pheobe.outputs.worktree }}
+          VERSION: ${{ steps.pheobe.outputs.version }}
+        run: |
+          test "$VERSION" = "$PHEOBE_VERSION"
+          test "$OK" = "true"
+          test "$STATUS" = "success"
+          case "$BRANCH" in pheobe/*) ;; *) echo "branch $BRANCH" >&2; exit 1 ;; esac
+          test "$(jq -r .ok "$REPORT")" = "true"
+          test "$(jq -r .branch "$REPORT")" = "$BRANCH"
+          test "$(jq -r .summary "$REPORT")" = "wrote hello.txt"
+          test "$(cat "$WORKTREE/hello.txt")" = "hello from the stub"
+          git -C "$WORKTREE" log -1 --format=%s | grep -q .
+          # the source checkout is never edited in place
+          test ! -e "$RUNNER_TEMP/fixture/hello.txt"
+          # the stub saw the key (it answers 401 otherwise), and the report never carries it
+          grep -qx ok "$RUNNER_TEMP/stub/stub.log"
+          if grep -q unauthorized "$RUNNER_TEMP/stub/stub.log"; then exit 1; fi
+          if grep -qF "$STUB_KEY" "$REPORT"; then echo "key leaked into the report" >&2; exit 1; fi
+      - name: A task file works too
+        id: file
+        env:
+          FIXTURE: ${{ runner.temp }}/fixture
+        run: |
+          jq -n --arg repo "$FIXTURE" \
+            '{task: "Create hello.txt", done_when: {type: "command", run: "test -f hello.txt"}, repo: $repo, sandbox: "free"}' \
+            > "$RUNNER_TEMP/task.json"
+      - id: viafile
+        uses: ./
+        with:
+          version: ${{ env.PHEOBE_VERSION }}
+          task-file: ${{ runner.temp }}/task.json
+          branch: pheobe/from-file
+          base-url: ${{ steps.stub.outputs.url }}
+          model: stub-model
+          api-key: ${{ env.STUB_KEY }}
+          working-directory: ${{ runner.temp }}/fixture
+      - name: The task-file run reported its branch
+        env:
+          BRANCH: ${{ steps.viafile.outputs.branch }}
+          STATUS: ${{ steps.viafile.outputs.status }}
+        run: |
+          test "$STATUS" = "success"
+          test "$BRANCH" = "pheobe/from-file"
+
+  gate-not-met:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: stub
+        run: |
+          echo "url=$(tests/start-stub.sh "$RUNNER_TEMP/stub")" >> "$GITHUB_OUTPUT"
+          tests/make-fixture.sh "$RUNNER_TEMP/fixture"
+      - id: pheobe
+        uses: ./
+        with:
+          version: ${{ env.PHEOBE_VERSION }}
+          task: "Create hello.txt"
+          done-when: "test -f never-written.txt"
+          sandbox: free
+          base-url: ${{ steps.stub.outputs.url }}
+          model: stub-model
+          working-directory: ${{ runner.temp }}/fixture
+          fail-on-error: "false"
+      - name: ok is false, status is failed, a report still exists
+        env:
+          REPORT: ${{ steps.pheobe.outputs.report }}
+          OK: ${{ steps.pheobe.outputs.ok }}
+          STATUS: ${{ steps.pheobe.outputs.status }}
+        run: |
+          test "$OK" = "false"
+          test "$STATUS" = "failed"
+          test "$(jq -r .ok "$REPORT")" = "false"
+      - id: strict
+        continue-on-error: true
+        uses: ./
+        with:
+          version: ${{ env.PHEOBE_VERSION }}
+          task: "Create hello.txt"
+          done-when: "test -f never-written.txt"
+          sandbox: free
+          base-url: ${{ steps.stub.outputs.url }}
+          model: stub-model
+          working-directory: ${{ runner.temp }}/fixture
+      - name: With fail-on-error (the default) the step fails
+        env:
+          OUTCOME: ${{ steps.strict.outcome }}
+        run: test "$OUTCOME" = "failure"
+
+  cached:
+    needs: run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: stub
+        run: |
+          echo "url=$(tests/start-stub.sh "$RUNNER_TEMP/stub")" >> "$GITHUB_OUTPUT"
+          tests/make-fixture.sh "$RUNNER_TEMP/fixture"
+      - id: pheobe
+        uses: ./
+        with:
+          version: ${{ env.PHEOBE_VERSION }}
+          task: "Create hello.txt"
+          done-when: "test -f hello.txt"
+          sandbox: free
+          base-url: ${{ steps.stub.outputs.url }}
+          model: stub-model
+          working-directory: ${{ runner.temp }}/fixture
+      - name: Second run comes from the cache
+        env:
+          HIT: ${{ steps.pheobe.outputs.cache-hit }}
+        run: test "$HIT" = "true"
+
+  refuses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: badpin
+        continue-on-error: true
+        uses: ./
+        with:
+          version: ${{ env.PHEOBE_VERSION }}
+          sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+          task: "x"
+          done-when: "true"
+          base-url: http://127.0.0.1:9/v1
+          model: m
+          cache: "false"
+      - id: badversion
+        continue-on-error: true
+        uses: ./
+        with:
+          version: "1.2"
+          task: "x"
+          done-when: "true"
+          base-url: http://127.0.0.1:9/v1
+          model: m
+          cache: "false"
+      - id: nobase
+        continue-on-error: true
+        uses: ./
+        with:
+          version: ${{ env.PHEOBE_VERSION }}
+          task: "x"
+          done-when: "true"
+          base-url: ""
+          model: m
+          cache: "false"
+      - id: both
+        continue-on-error: true
+        uses: ./
+        with:
+          version: ${{ env.PHEOBE_VERSION }}
+          task: "x"
+          done-when: "true"
+          task-file: task.json
+          base-url: http://127.0.0.1:9/v1
+          model: m
+          cache: "false"
+      - id: neither
+        continue-on-error: true
+        uses: ./
+        with:
+          version: ${{ env.PHEOBE_VERSION }}
+          base-url: http://127.0.0.1:9/v1
+          model: m
+          cache: "false"
+      - id: nogate
+        continue-on-error: true
+        uses: ./
+        with:
+          version: ${{ env.PHEOBE_VERSION }}
+          task: "x"
+          base-url: http://127.0.0.1:9/v1
+          model: m
+          cache: "false"
+      - name: All of them must have failed
+        env:
+          BADPIN: ${{ steps.badpin.outcome }}
+          BADVERSION: ${{ steps.badversion.outcome }}
+          NOBASE: ${{ steps.nobase.outcome }}
+          BOTH: ${{ steps.both.outcome }}
+          NEITHER: ${{ steps.neither.outcome }}
+          NOGATE: ${{ steps.nogate.outcome }}
+        run: |
+          for o in "$BADPIN" "$BADVERSION" "$NOBASE" "$BOTH" "$NEITHER" "$NOGATE"; do
+            test "$o" = "failure"
+          done
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck install.sh run.sh tests/*.sh
+      - name: actionlint
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color .github/workflows/test.yml

@@ -1,0 +1,185 @@
+name: "Run pheobe"
+description: "Run the pheobe coding agent on a scoped task against any OpenAI-compatible endpoint: it works on its own branch, a done-when command gates the result, and you get one JSON report."
+author: "nixpt"
+branding:
+  icon: "git-branch"
+  color: "purple"
+
+inputs:
+  version:
+    description: "pheobe release to install, e.g. 1.2.2 (no default: pin it)."
+    required: true
+  sha256:
+    description: "Optional SHA-256 of the release tarball. When set, the download must match it as well as the release's SHA256SUMS."
+    required: false
+    default: ""
+  task:
+    description: "The task, in plain words. One purpose per run. Needs done-when. Set exactly one of task and task-file."
+    required: false
+    default: ""
+  done-when:
+    description: "With an inline task: a shell command that must exit 0 for the run to count as done (run in the worktree). Not used with task-file."
+    required: false
+    default: ""
+  task-file:
+    description: "Path to a pheobe task JSON file (task, done_when, paths_allow, ttl, ...), relative to working-directory. Set exactly one of task and task-file."
+    required: false
+    default: ""
+  paths-allow:
+    description: "With an inline task: files or directories pheobe may touch, comma or newline separated. Empty means no restriction."
+    required: false
+    default: ""
+  ttl:
+    description: "With an inline task: the run's deadline, e.g. 20m."
+    required: false
+    default: ""
+  max-iterations:
+    description: "With an inline task: the cap on agent turns (pheobe's default is 8)."
+    required: false
+    default: ""
+  sandbox:
+    description: "With an inline task: strict, moderate or free (bubblewrap tiers for shell commands). Empty uses pheobe's default."
+    required: false
+    default: ""
+  branch:
+    description: "Name for the work branch. Empty lets pheobe pick pheobe/<slug>."
+    required: false
+    default: ""
+  base-url:
+    description: "The OpenAI-shaped endpoint, e.g. https://api.example.com/v1 (pheobe calls <base-url>/chat/completions)."
+    required: true
+  model:
+    description: "The model name the endpoint serves."
+    required: true
+  api-key:
+    description: "API key for the endpoint. Pass it from a secret. It is masked and given to pheobe through the environment only."
+    required: false
+    default: ""
+  working-directory:
+    description: "The git checkout pheobe works on (the task's repo). It is never edited in place: pheobe makes a worktree on a new branch."
+    required: false
+    default: "."
+  open-pr:
+    description: "When the run succeeds, push the branch and open a pull request. Needs a github-token with contents and pull-requests write."
+    required: false
+    default: "false"
+  github-token:
+    description: "Token for open-pr. Only handed to the run when open-pr is true."
+    required: false
+    default: ${{ github.token }}
+  fail-on-error:
+    description: "Fail the step when the report says ok is false."
+    required: false
+    default: "true"
+  upload-report:
+    description: "Upload the JSON report as a workflow artifact."
+    required: false
+    default: "false"
+  artifact-name:
+    description: "Name of the report artifact when upload-report is true."
+    required: false
+    default: "pheobe-report"
+  cache:
+    description: "Cache the unpacked release between runs."
+    required: false
+    default: "true"
+
+outputs:
+  report:
+    description: "Path to the JSON handoff report."
+    value: ${{ steps.run.outputs.report }}
+  ok:
+    description: "true or false: the report's ok field."
+    value: ${{ steps.run.outputs.ok }}
+  status:
+    description: "success, failed (it worked in a worktree but a gate said no: see the report) or blocked (it never got as far as a worktree)."
+    value: ${{ steps.run.outputs.status }}
+  branch:
+    description: "The branch pheobe worked on (empty when it never got that far)."
+    value: ${{ steps.run.outputs.branch }}
+  worktree:
+    description: "The worktree directory of that branch on the runner."
+    value: ${{ steps.run.outputs.worktree }}
+  pr-url:
+    description: "URL of the pull request when open-pr opened one."
+    value: ${{ steps.run.outputs.pr-url }}
+  version:
+    description: "The installed pheobe version."
+    value: ${{ steps.install.outputs.version }}
+  cache-hit:
+    description: "Whether the release came from the cache."
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Check inputs and mask the key
+      shell: bash
+      env:
+        RUN_PHEOBE_TASK: ${{ inputs.task }}
+        RUN_PHEOBE_TASK_FILE: ${{ inputs.task-file }}
+        RUN_PHEOBE_DONE_WHEN: ${{ inputs.done-when }}
+        RUN_PHEOBE_BASE_URL: ${{ inputs.base-url }}
+        RUN_PHEOBE_MODEL: ${{ inputs.model }}
+        RUN_PHEOBE_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        RUN_PHEOBE_OPEN_PR: ${{ inputs.open-pr }}
+        RUN_PHEOBE_SANDBOX: ${{ inputs.sandbox }}
+        RUN_PHEOBE_MAX_ITERATIONS: ${{ inputs.max-iterations }}
+        RUN_PHEOBE_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        RUN_PHEOBE_API_KEY: ${{ inputs.api-key }}
+        GH_TOKEN: ${{ inputs.open-pr == 'true' && inputs.github-token || '' }}
+      run: |
+        if [ -n "$RUN_PHEOBE_API_KEY" ]; then
+          echo "::add-mask::$RUN_PHEOBE_API_KEY"
+        fi
+        "$GITHUB_ACTION_PATH/run.sh" --validate
+
+    - name: Restore cached pheobe
+      id: cache
+      if: inputs.cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.tool_cache }}/pheobe/${{ inputs.version }}
+        key: run-pheobe-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}-${{ inputs.sha256 }}
+
+    - name: Install pheobe
+      id: install
+      shell: bash
+      env:
+        PHEOBE_VERSION: ${{ inputs.version }}
+        PHEOBE_SHA256: ${{ inputs.sha256 }}
+        PHEOBE_ROOT: ${{ runner.tool_cache }}/pheobe
+      run: |
+        bin="$("$GITHUB_ACTION_PATH/install.sh" "$PHEOBE_VERSION" "$PHEOBE_ROOT" "$PHEOBE_SHA256" | tail -n 1)"
+        echo "$bin" >> "$GITHUB_PATH"
+        echo "version=${PHEOBE_VERSION#v}" >> "$GITHUB_OUTPUT"
+
+    - name: Run pheobe
+      id: run
+      shell: bash
+      env:
+        RUN_PHEOBE_TASK: ${{ inputs.task }}
+        RUN_PHEOBE_TASK_FILE: ${{ inputs.task-file }}
+        RUN_PHEOBE_DONE_WHEN: ${{ inputs.done-when }}
+        RUN_PHEOBE_PATHS_ALLOW: ${{ inputs.paths-allow }}
+        RUN_PHEOBE_TTL: ${{ inputs.ttl }}
+        RUN_PHEOBE_MAX_ITERATIONS: ${{ inputs.max-iterations }}
+        RUN_PHEOBE_SANDBOX: ${{ inputs.sandbox }}
+        RUN_PHEOBE_BRANCH: ${{ inputs.branch }}
+        RUN_PHEOBE_BASE_URL: ${{ inputs.base-url }}
+        RUN_PHEOBE_MODEL: ${{ inputs.model }}
+        RUN_PHEOBE_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        RUN_PHEOBE_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        RUN_PHEOBE_OPEN_PR: ${{ inputs.open-pr }}
+        PHEOBE_API_KEY: ${{ inputs.api-key }}
+        GH_TOKEN: ${{ inputs.open-pr == 'true' && inputs.github-token || '' }}
+      run: |
+        "$GITHUB_ACTION_PATH/run.sh"
+
+    - name: Upload the report
+      if: always() && inputs.upload-report == 'true' && steps.run.outputs.report != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.run.outputs.report }}
+        if-no-files-found: ignore
