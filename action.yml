@@ -1,5 +1,5 @@
 name: "Run pheobe"
-description: "Run the pheobe coding agent on a scoped task against any OpenAI-compatible endpoint: it works on its own branch, a done-when command gates the result, and you get one JSON report."
+description: "Run the pheobe coding agent on a task with any OpenAI-compatible endpoint; a done-when check gates the result."
 author: "nixpt"
 branding:
   icon: "git-branch"
